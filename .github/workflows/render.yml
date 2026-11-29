@@ -1,10 +1,10 @@
-name: Render Speed Camera Lottery
+name: Render Speed Camera Lottery Video
 
 on:
   workflow_dispatch:
     inputs:
       test_only_chunk_1:
-        description: "Test only chunk 1 first"
+        description: "Run only Chunk 1 test first"
         required: true
         type: boolean
         default: true
@@ -13,89 +13,39 @@ permissions:
   contents: read
 
 jobs:
-  validate:
-    name: Validate Project
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            ffmpeg \
-            fonts-liberation \
-            fonts-dejavu-core \
-            libnss3 \
-            libdbus-1-3 \
-            libatk1.0-0 \
-            libatk-bridge2.0-0 \
-            libasound2t64 \
-            libxrandr2 \
-            libxkbcommon-x11-0 \
-            libxfixes3 \
-            libxcomposite1 \
-            libxdamage1 \
-            libgbm-dev \
-            libcups2 \
-            libcairo2 \
-            libpango-1.0-0
-
-      - name: Extract project ZIP
-        run: |
-          mkdir -p extracted
-          unzip -q speed-camera-lottery-project-swangle-camera-fixed.zip -d extracted
-          test -d extracted/speed-camera-lottery
-
-      - name: Install project dependencies
-        working-directory: extracted/speed-camera-lottery
-        run: npm install
-
-      - name: Ensure Remotion browser
-        working-directory: extracted/speed-camera-lottery
-        run: npx remotion browser ensure
-
-      - name: Verify project
-        working-directory: extracted/speed-camera-lottery
-        run: |
-          node scripts/verify.mjs
-          node scripts/frame_ranges.mjs
-          npx remotion compositions src/index.jsx
-
   render:
     name: Render Chunk ${{ matrix.chunk }}
-    needs: validate
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 180
 
     strategy:
       fail-fast: false
       max-parallel: 8
       matrix:
-        chunk: ${{ fromJSON(inputs.test_only_chunk_1 && '[1]' || '[1,2,3,4,5,6,7,8]') }}
+        chunk: [1, 2, 3, 4, 5, 6, 7, 8]
 
     steps:
+      - name: Skip chunks during test
+        if: ${{ inputs.test_only_chunk_1 && matrix.chunk != 1 }}
+        run: echo "Skipping Chunk ${{ matrix.chunk }} during test run."
+
       - name: Checkout repository
+        if: ${{ !inputs.test_only_chunk_1 || matrix.chunk == 1 }}
         uses: actions/checkout@v4
 
       - name: Setup Node.js
+        if: ${{ !inputs.test_only_chunk_1 || matrix.chunk == 1 }}
         uses: actions/setup-node@v4
         with:
           node-version: 22
 
       - name: Install system dependencies
+        if: ${{ !inputs.test_only_chunk_1 || matrix.chunk == 1 }}
         run: |
           sudo apt-get update
           sudo apt-get install -y \
             ffmpeg \
+            unzip \
             fonts-liberation \
             fonts-dejavu-core \
             libnss3 \
@@ -114,40 +64,47 @@ jobs:
             libpango-1.0-0
 
       - name: Extract project ZIP
+        if: ${{ !inputs.test_only_chunk_1 || matrix.chunk == 1 }}
         run: |
-          mkdir -p extracted
-          unzip -q speed-camera-lottery-project-swangle-camera-fixed.zip -d extracted
-          test -d extracted/speed-camera-lottery
+          unzip -q speed-camera-lottery-project-swangle-camera-audio-varied.zip
+          test -d speed-camera-lottery
+          cd speed-camera-lottery
+          echo "Project extracted successfully"
 
-      - name: Install project dependencies
-        working-directory: extracted/speed-camera-lottery
-        run: npm install
+      - name: Install Node dependencies
+        if: ${{ !inputs.test_only_chunk_1 || matrix.chunk == 1 }}
+        working-directory: speed-camera-lottery
+        run: npm install --no-audit --no-fund
 
-      - name: Ensure Remotion browser
-        working-directory: extracted/speed-camera-lottery
-        run: npx remotion browser ensure
+      - name: Validate project
+        if: ${{ !inputs.test_only_chunk_1 || matrix.chunk == 1 }}
+        working-directory: speed-camera-lottery
+        run: |
+          node scripts/verify.mjs
+          node scripts/frame_ranges.mjs
 
       - name: Render chunk
-        working-directory: extracted/speed-camera-lottery
+        if: ${{ !inputs.test_only_chunk_1 || matrix.chunk == 1 }}
+        working-directory: speed-camera-lottery
         env:
           RENDER_CONCURRENCY: 2
-        run: |
-          node scripts/render_chunk.mjs ${{ matrix.chunk }}
+        run: node scripts/render_chunk.mjs ${{ matrix.chunk }}
 
       - name: Upload chunk artifact
+        if: ${{ !inputs.test_only_chunk_1 || matrix.chunk == 1 }}
         uses: actions/upload-artifact@v4
         with:
           name: chunk-${{ matrix.chunk }}
-          path: extracted/speed-camera-lottery/out/chunk-${{ matrix.chunk }}.mp4
+          path: speed-camera-lottery/out/chunk-${{ matrix.chunk }}.mp4
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 7
 
   merge:
-    name: Merge Final Video
+    name: Merge Video and Add Audio
     needs: render
     if: ${{ !inputs.test_only_chunk_1 }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
 
     steps:
       - name: Checkout repository
@@ -158,41 +115,39 @@ jobs:
         with:
           node-version: 22
 
-      - name: Install FFmpeg
+      - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg
+          sudo apt-get install -y ffmpeg unzip
 
       - name: Extract project ZIP
         run: |
-          mkdir -p extracted
-          unzip -q speed-camera-lottery-project-swangle-camera-fixed.zip -d extracted
-          test -d extracted/speed-camera-lottery
+          unzip -q speed-camera-lottery-project-swangle-camera-audio-varied.zip
+          test -d speed-camera-lottery
 
-      - name: Install project dependencies
-        working-directory: extracted/speed-camera-lottery
-        run: npm install
+      - name: Install Node dependencies
+        working-directory: speed-camera-lottery
+        run: npm install --no-audit --no-fund
 
-      - name: Download all chunk artifacts
+      - name: Download all 8 chunks
         uses: actions/download-artifact@v4
         with:
           pattern: chunk-*
-          path: artifacts
-          merge-multiple: true
+          path: speed-camera-lottery/out/chunks
+          merge-multiple: false
 
-      - name: Merge chunks and create final video
-        working-directory: extracted/speed-camera-lottery
+      - name: Verify and merge chunks
+        working-directory: speed-camera-lottery
         run: |
-          mkdir -p out
           node scripts/merge_chunks.mjs \
-            --dir "${{ github.workspace }}/artifacts" \
+            --dir out/chunks \
             --out out/final-video.mp4
 
       - name: Upload final video
         uses: actions/upload-artifact@v4
         with:
-          name: speed-camera-lottery-final-video
-          path: extracted/speed-camera-lottery/out/final-video.mp4
+          name: SPEED-CAMERA-LOTTERY-FINAL-VIDEO
+          path: speed-camera-lottery/out/final-video.mp4
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 14
           
