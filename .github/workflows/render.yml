@@ -1,33 +1,30 @@
 
-name: Render Speed Camera Lottery (8 Chunks)
+name: Render Speed Camera Lottery
 
 on:
   workflow_dispatch:
     inputs:
       test_only_chunk_1:
-        description: "Run only chunk 1 as a test (recommended for the first run)"
+        description: "Test only chunk 1 first"
         required: true
         type: boolean
         default: true
 
 permissions:
   contents: read
-  actions: read
-
-concurrency:
-  group: speed-camera-lottery-render-${{ github.ref }}
-  cancel-in-progress: false
 
 jobs:
+
   validate:
-    name: Validate project
+    name: Validate Project
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Node.js 22
+      - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -56,45 +53,42 @@ jobs:
 
       - name: Extract project ZIP
         run: |
-          test -f speed-camera-lottery-project.zip
-          unzip -q speed-camera-lottery-project.zip -d extracted
+          mkdir -p extracted
+          unzip -q speed-camera-lottery-project-swangle-fixed.zip -d extracted
           test -d extracted/speed-camera-lottery
 
-      - name: Install npm dependencies
+      - name: Install project dependencies
         working-directory: extracted/speed-camera-lottery
-        run: npm install --no-audit --no-fund
-
-      - name: Verify project files, audio and 8-way frame coverage
-        working-directory: extracted/speed-camera-lottery
-        run: |
-          node scripts/verify.mjs
-          node scripts/frame_ranges.mjs
+        run: npm install
 
       - name: Ensure Remotion browser
         working-directory: extracted/speed-camera-lottery
         run: npx remotion browser ensure
 
-      - name: Bundle and enumerate Remotion composition
+      - name: Verify project
         working-directory: extracted/speed-camera-lottery
-        run: npx remotion compositions src/index.jsx
+        run: |
+          node scripts/verify.mjs
+          node scripts/frame_ranges.mjs
+          npx remotion compositions src/index.jsx
 
   render:
-    name: Render chunk ${{ matrix.chunk }}
+    name: Render Chunk ${{ matrix.chunk }}
     needs: validate
     runs-on: ubuntu-24.04
-    timeout-minutes: 360
+    timeout-minutes: 120
+
     strategy:
       fail-fast: false
       max-parallel: 8
       matrix:
         chunk: ${{ fromJSON(inputs.test_only_chunk_1 && '[1]' || '[1,2,3,4,5,6,7,8]') }}
-    env:
-      RENDER_CONCURRENCY: 2
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Node.js 22
+      - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -123,40 +117,45 @@ jobs:
 
       - name: Extract project ZIP
         run: |
-          unzip -q speed-camera-lottery-project.zip -d extracted
+          mkdir -p extracted
+          unzip -q speed-camera-lottery-project-swangle-fixed.zip -d extracted
           test -d extracted/speed-camera-lottery
 
-      - name: Install npm dependencies
+      - name: Install project dependencies
         working-directory: extracted/speed-camera-lottery
-        run: npm install --no-audit --no-fund
+        run: npm install
 
       - name: Ensure Remotion browser
         working-directory: extracted/speed-camera-lottery
         run: npx remotion browser ensure
 
-      - name: Render selected chunk
+      - name: Render chunk
         working-directory: extracted/speed-camera-lottery
-        run: node scripts/render_chunk.mjs ${{ matrix.chunk }}
+        env:
+          RENDER_CONCURRENCY: 2
+        run: |
+          node scripts/render_chunk.mjs ${{ matrix.chunk }}
 
-      - name: Upload rendered chunk
+      - name: Upload chunk artifact
         uses: actions/upload-artifact@v4
         with:
           name: chunk-${{ matrix.chunk }}
           path: extracted/speed-camera-lottery/out/chunk-${{ matrix.chunk }}.mp4
           if-no-files-found: error
-          retention-days: 2
+          retention-days: 3
 
   merge:
-    name: Merge 8 chunks and add soundtrack
+    name: Merge Final Video
     needs: render
     if: ${{ !inputs.test_only_chunk_1 }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Node.js 22
+      - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -168,23 +167,30 @@ jobs:
 
       - name: Extract project ZIP
         run: |
-          unzip -q speed-camera-lottery-project.zip -d extracted
+          mkdir -p extracted
+          unzip -q speed-camera-lottery-project-swangle-fixed.zip -d extracted
           test -d extracted/speed-camera-lottery
 
-      - name: Download all 8 chunk artifacts
+      - name: Install project dependencies
+        working-directory: extracted/speed-camera-lottery
+        run: npm install
+
+      - name: Download all chunk artifacts
         uses: actions/download-artifact@v4
         with:
           pattern: chunk-*
-          path: extracted/speed-camera-lottery/artifacts
+          path: artifacts
           merge-multiple: true
 
-      - name: Verify, concatenate and mux one soundtrack
+      - name: Merge chunks and create final video
         working-directory: extracted/speed-camera-lottery
         run: |
-          node scripts/merge_chunks.mjs --dir artifacts --out out/final-video.mp4
-          test -s out/final-video.mp4
+          mkdir -p out
+          node scripts/merge_chunks.mjs \
+            --dir "${{ github.workspace }}/artifacts" \
+            --out out/final-video.mp4
 
-      - name: Upload final MP4
+      - name: Upload final video
         uses: actions/upload-artifact@v4
         with:
           name: speed-camera-lottery-final-video
